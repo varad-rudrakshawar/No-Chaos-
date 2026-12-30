@@ -264,24 +264,43 @@ body.swap #steer{left:auto;right:24px}
 <div id="fade"></div>
 
 <script>
-/* Loading watchdog: if the loading screen stays up for over 20 seconds, force a reload (once), then offer tap-to-retry. */
+/* Loading watchdog + error reporter.
+   - Uncaught errors are shown on the loading screen so failures are visible.
+   - If the loading screen stays up for over 20 seconds, force-reloads once,
+     then offers tap-to-retry instead of looping forever. */
 (function(){
-  var since=Date.now();
+  var since=Date.now(), failed=false;
+  function report(title,msg){
+    failed=true;
+    var l=document.getElementById('loading'); if(!l) return;
+    l.classList.add('on');
+    var t=document.getElementById('loadtitle'); if(t) t.textContent=title;
+    var d=document.getElementById('loadtext'); if(d) d.textContent=msg;
+  }
+  window.addEventListener('error',function(e){
+    report('Something went wrong',(e.message||'Unknown error')+(e.lineno?(' (line '+e.lineno+')'):''));
+  });
+  window.addEventListener('unhandledrejection',function(e){
+    var r=e.reason; report('Something went wrong',r&&r.message?r.message:String(r));
+  });
   setInterval(function(){
     var l=document.getElementById('loading');
     if(!l) return;
     if(!l.classList.contains('on')){ since=Date.now(); return; }
-    if(Date.now()-since<20000) return;
-    var t=document.getElementById('loadtext');
-    try{
-      if(!sessionStorage.getItem('ic_reload_once')){
-        sessionStorage.setItem('ic_reload_once','1');
-        if(t) t.textContent='Taking longer than expected — reloading…';
-        location.reload();
-        return;
-      }
-    }catch(e){}
-    if(t) t.textContent='Still stuck? Tap anywhere to retry.';
+    if(!failed){
+      if(Date.now()-since<20000) return;
+      try{
+        if(!sessionStorage.getItem('ic_reload_once')){
+          sessionStorage.setItem('ic_reload_once','1');
+          var t0=document.getElementById('loadtext');
+          if(t0) t0.textContent='Taking longer than expected — reloading…';
+          location.reload();
+          return;
+        }
+      }catch(e){}
+      var t=document.getElementById('loadtext');
+      if(t) t.textContent='Still stuck? Tap anywhere to retry.';
+    }
     l.style.cursor='pointer';
     l.onclick=function(){ try{sessionStorage.removeItem('ic_reload_once');}catch(e){} location.reload(); };
   },2000);
@@ -1883,7 +1902,7 @@ function loadWorld(seed,data,then){
     Object.assign(car,{speed:0,vx:0,vz:0,vy:0,vp:0,vr:0,steer:0,pitch:0,roll:0});
     env.cur={...WEATHER[env.weather]};
     const job={then,t:performance.now()}; loadingJob=job;
-    setTimeout(()=>{ if(loadingJob===job){ loadingJob=null; show('loading',false); then(); } },20000);
+    setTimeout(()=>{ if(loadingJob===job){ loadingJob=null; show('loading',false); then(); } },15000);
   }catch(err){ console.error(err); fail('World generation failed: '+err.message); } },350);
 }
 
