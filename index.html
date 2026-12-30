@@ -378,8 +378,8 @@ function createWorld(seedText){
     const mm=ss(.04,.38, noise(wx/2300+17.2,wz/2300+3.9)+.3*noise(wx/870,wz/870+22));
     const hilly=ss(-.4,.45,noise(x/1500+8,z/1500+14));
     let h0=17+cont*20+fbm(wx/390,wz/390,4)*(13+30*hilly);
-    if(mm>0){ const pass=mix(.3,1,ss(12,60,rd)); const r=ridged(wx/880+6,wz/880+2,5); h0+=mm*(r*r*235+18)*mix(1,pass,.85); }
-    const pm=ss(.2,.36,noise(x/980+33,z/980+44));
+    if(mm>0){ const pass=mix(.15,1,ss(15,70,rd)); const r=ridged(wx/880+6,wz/880+2,5); h0+=mm*(r*r*235+18)*mix(1,pass,.85); }
+    const pm=ss(.2,.36,noise(x/980+33,z/980+44))*ss(10,28,rd);
     if(pm>0){ const t=h0/17, f=t-Math.floor(t); h0=mix(h0,(Math.floor(t)+ss(.33,.68,f))*17,pm*.85); }
     const lake=ss(.14,.46,fbm(wx/560+31,wz/560+57,3));
     h0-=lake*38*(1-mm*.9);
@@ -640,6 +640,8 @@ function buildChunk(W,cx,cz,lod){
     if(W.column(x0+i*8+4,z0+j*8+4).rd>10) continue;
     for(let b=0;b<4;b++) for(let a=0;a<4;a++) probes.push([x0+i*8+a*2,z0+j*8+b*2]);
   }
+  /* pass 1: candidate bridge points with a meaningful dip below the road deck */
+  const cands=[];
   for(const [x,z] of probes){
     const c=W.column(x,z);
     for(const idx of [1,2]){
@@ -647,14 +649,28 @@ function buildChunk(W,cx,cz,lod){
       const cxp=W.column(x+2,z), czp=W.column(x,z+2);
       let gx=(idx===1?cxp.r1:cxp.r2)-d, gz=(idx===1?czp.r1:czp.r2)-d; const l=Math.hypot(gx,gz)||1; gx/=l; gz/=l;
       const px=x-gx*d, pz=z-gz*d; if(!inside(px,pz)) continue;
-      const p=W.column(px,pz); if(p.h>p.deck-.2) continue;
-      /* validate bridge: both banks should be above water */
-      const bankA=W.column(px+Math.cos(Math.atan2(-gz,gx))*8,pz-Math.sin(Math.atan2(-gz,gx))*8);
-      const bankB=W.column(px-Math.cos(Math.atan2(-gz,gx))*8,pz+Math.sin(Math.atan2(-gz,gx))*8);
-      if(bankA.h<W.SEA_LEVEL+.5||bankB.h<W.SEA_LEVEL+.5) validate('bridge_invalid_bank',false,{x:px,z:pz,bankA:bankA.h,bankB:bankB.h});
-      if(bridges.some(b=>Math.hypot(b.x-px,b.z-pz)<1.9)) continue;
-      bridges.push({x:px,z:pz,y:p.deck,yaw:Math.atan2(-gz,gx),bed:p.h});
+      const p=W.column(px,pz);
+      const gap=p.deck-p.h; if(gap<.5) continue;
+      cands.push({px,pz,idx,gap,water:p.h<W.SEA_LEVEL+.4,deep:gap>2.5,y:p.deck,bed:p.h});
     }
+  }
+  /* pass 2: keep only candidates near a real crossing (water or a deep gap),
+     so dry-land undulations never grow bridges */
+  const anchors=cands.filter(c=>c.water||c.deep);
+  const bridgeCells=new Set();
+  for(const c of cands){
+    if(!anchors.some(a=>Math.hypot(a.px-c.px,a.pz-c.pz)<20)) continue;
+    /* consistent orientation: road gradient at the snapped centreline point,
+       sampled on a wide baseline so neighbouring segments align instead of crisscrossing */
+    const f=(xx,zz)=>c.idx===1?W.column(xx,zz).r1:W.column(xx,zz).r2;
+    const gx=f(c.px+3,c.pz)-f(c.px-3,c.pz), gz=f(c.px,c.pz+3)-f(c.px,c.pz-3);
+    const gl=Math.hypot(gx,gz)||1;
+    const yaw=Math.atan2(-gz/gl,gx/gl);
+    const cellKey=c.idx+':'+Math.round(c.px/2)+','+Math.round(c.pz/2);
+    if(bridgeCells.has(cellKey)) continue;
+    if(bridges.some(b=>Math.hypot(b.x-c.px,b.z-c.pz)<2.5)) continue;
+    bridgeCells.add(cellKey);
+    bridges.push({x:c.px,z:c.pz,y:c.y,yaw,bed:c.bed});
   }
   return {pos,nor,col,road,field,ao,veg:out,buildings,fences,bridges,issues};
 }
