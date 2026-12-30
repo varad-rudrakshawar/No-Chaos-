@@ -1194,11 +1194,11 @@ const WILDLIFE=(()=>{
   const fish=B().add('ico',0,0,0,.08,.06,.2,0x8aa0b0).build();
   const mat=new THREE.MeshLambertMaterial({vertexColors:true});
   return {
-    deer:{geo:deer,mat,r:.4,speed:.8,biomes:[W.BIOME.FOREST_TEMPERATE,W.BIOME.FOREST_BOREAL,W.BIOME.WOODLAND,W.BIOME.MEADOW,W.BIOME.GRASSLAND,W.BIOME.MOUNTAIN]},
-    rabbit:{geo:rabbit,mat,r:.15,speed:1.2,biomes:[W.BIOME.GRASSLAND,W.BIOME.MEADOW,W.BIOME.WOODLAND,W.BIOME.SCRUB]},
-    fox:{geo:fox,mat,r:.2,speed:1.5,biomes:[W.BIOME.FOREST_TEMPERATE,W.BIOME.WOODLAND,W.BIOME.SCRUB,W.BIOME.GRASSLAND]},
-    quail:{geo:quail,mat,r:.1,speed:.6,biomes:[W.BIOME.GRASSLAND,W.BIOME.MEADOW,W.BIOME.SCRUB,W.BIOME.DESERT]},
-    fish:{geo:fish,mat,r:.1,speed:.5,biomes:[W.BIOME.OCEAN,W.BIOME.WETLAND],water:true}
+    deer:{geo:deer,mat,r:.4,speed:.8,biomes:['FOREST_TEMPERATE','FOREST_BOREAL','WOODLAND','MEADOW','GRASSLAND','MOUNTAIN']},
+    rabbit:{geo:rabbit,mat,r:.15,speed:1.2,biomes:['GRASSLAND','MEADOW','WOODLAND','SCRUB']},
+    fox:{geo:fox,mat,r:.2,speed:1.5,biomes:['FOREST_TEMPERATE','WOODLAND','SCRUB','GRASSLAND']},
+    quail:{geo:quail,mat,r:.1,speed:.6,biomes:['GRASSLAND','MEADOW','SCRUB','DESERT']},
+    fish:{geo:fish,mat,r:.1,speed:.5,biomes:['OCEAN','WETLAND'],water:true}
   };
 })();
 
@@ -1219,7 +1219,7 @@ function updateWildlife(dt,focus,W){
       const c=W.column(x,z);
       if(c.h<W.SEA_LEVEL+.5&&c.biome!==W.BIOME.WETLAND) continue;
       /* pick suitable species for this biome */
-      const suitable=Object.entries(WILDLIFE).filter(([k,s])=>s.biomes.includes(c.biome));
+      const suitable=Object.entries(WILDLIFE).filter(([k,s])=>s.biomes.some(b=>W.BIOME[b]===c.biome));
       if(!suitable.length) continue;
       const [kind,spec]=suitable[Math.floor(Math.random()*suitable.length)];
       const mesh=new THREE.Mesh(spec.geo,spec.mat);
