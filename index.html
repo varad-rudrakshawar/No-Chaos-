@@ -4823,35 +4823,6 @@ function initPostProcessing(){
 }
 function renderFrame(dt){ if(GFX.composer) GFX.composer.render(dt); else renderer.render(scene,camera); }
 
-/* GPU-driven dust motes that follow the camera; count depends on the profile */
-function initParticles(){
-  try{
-    if(GFX.particles){ scene.remove(GFX.particles); GFX.particles.geometry.dispose(); GFX.particles.material.dispose(); GFX.particles=null; }
-    const N=GP().particles;
-    const pos=new Float32Array(N*3), seed=new Float32Array(N);
-    for(let i=0;i<N;i++){ pos[i*3]=Math.random()*40-20; pos[i*3+1]=Math.random()*12; pos[i*3+2]=Math.random()*40-20; seed[i]=Math.random(); }
-    const geo=new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
-    geo.setAttribute('aSeed',new THREE.BufferAttribute(seed,1));
-    const mat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,
-      uniforms:{uTime:U.time,uColor:{value:new THREE.Color(0xfff2d8)},uOpacity:{value:.1}},
-      vertexShader:`attribute float aSeed; uniform float uTime; varying float vA;
-        void main(){ vec3 p=position;
-          p.x+=sin(uTime*.3+aSeed*6.28)*1.5; p.y+=sin(uTime*.21+aSeed*12.0)*1.2; p.z+=cos(uTime*.26+aSeed*9.0)*1.5;
-          vec4 mv=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*mv;
-          gl_PointSize=clamp((1.0+aSeed*1.5)*(24.0/max(-mv.z,1.0)),1.0,4.0);
-          vA=.25+.75*aSeed; }`,
-      fragmentShader:`uniform vec3 uColor; uniform float uOpacity; varying float vA;
-        void main(){ vec2 d=gl_PointCoord-0.5; float r=length(d);
-          if(r>0.5) discard; float a=smoothstep(0.5,0.0,r)*uOpacity*vA;
-          gl_FragColor=vec4(uColor,a); }`});
-    const points=new THREE.Points(geo,mat);
-    points.frustumCulled=false;
-    scene.add(points);
-    GFX.particles=points;
-  }catch(e){ console.warn('Particles unavailable:',e.message); }
-}
-
 /* Apply the active graphics profile to all quality-dependent systems.
    Safe to call at runtime: never resets the world, player or gameplay. */
 let gfxAppliedKey='';
@@ -4863,7 +4834,6 @@ function applyGraphicsProfile(){
   if(key!==gfxAppliedKey){
     gfxAppliedKey=key;
     applyTexture();
-    initParticles();
   }
   if(GFX.composer){
     GFX.composer.setPixelRatio(renderer.getPixelRatio());
@@ -4873,7 +4843,6 @@ function applyGraphicsProfile(){
 }
 try{ initEnvironment(); }catch(e){ console.warn(e.message); }
 try{ initPostProcessing(); }catch(e){ console.warn(e.message); }
-try{ initParticles(); }catch(e){ console.warn(e.message); }
 
 /* =====================================================================
    SECTION 5 — CHUNK STREAMING, STRUCTURES, COLLISION
@@ -6038,8 +6007,6 @@ function tickGame(dt,now){
   if(state==='playing'&&world.W) updateWildlife(dt,focus,world.W);
   gaugeT-=dt; if(gaugeT<=0&&P.mode!=='foot'){ gaugeT=.12; drawGauge(); }
   updateAudio(dt,moving);
-  if(GFX.particles){ GFX.particles.position.set(camera.position.x,camera.position.y-6,camera.position.z);
-    GFX.particles.material.uniforms.uOpacity.value=.05+.08*env.day*(1-env.cur.rain); }
   renderFrame(dt);
 }
 
