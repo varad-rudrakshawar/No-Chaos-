@@ -381,8 +381,6 @@ function createWorld(seedText){
     if(mm>0){ const pass=mix(.15,1,ss(15,70,rd)); const r=ridged(wx/880+6,wz/880+2,5); h0+=mm*(r*r*235+18)*mix(1,pass,.85); }
     const pm=ss(.2,.36,noise(x/980+33,z/980+44))*ss(10,28,rd);
     if(pm>0){ const t=h0/17, f=t-Math.floor(t); h0=mix(h0,(Math.floor(t)+ss(.33,.68,f))*17,pm*.85); }
-    const lake=ss(.14,.46,fbm(wx/560+31,wz/560+57,3));
-    h0-=lake*38*(1-mm*.9);
     /* continentalness: carve ocean basins where land mass is low */
     const continental=continentF(x,z);
     const oceanMask=ss(.02,-.28,continental);
@@ -390,6 +388,13 @@ function createWorld(seedText){
       const depth=mix(4,-42,oceanMask);
       h0=mix(h0,depth,oceanMask);
     }
+    /* road grade: natural terrain level without depressions. Roads keep this
+       elevation across lakes, wetlands, rivers and streams instead of sinking
+       into them, so approaches and bridge decks always match in height. */
+    const h0grade=h0;
+    /* depressions below are excluded from the road grade */
+    const lake=ss(.14,.46,fbm(wx/560+31,wz/560+57,3));
+    h0-=lake*38*(1-mm*.9);
     let detail=fbm(x/58,z/58,3)*2.1;
     if(mm>0&&oceanMask<.5) detail+=mm*(ridged(wx/140,wz/140,3)-.5)*15;
     const moist=moistF(x,z);
@@ -406,8 +411,10 @@ function createWorld(seedText){
     } else { water=-1; }
     /* lowland streams */
     if(h0<22&&oceanMask<.5){ const sd=riverDist(streamF,wx,wz); if(sd<9){ const k=ss(8,1.2,sd)*(1-ss(10,22,h0)); h0=mix(h0,Math.min(h0,-.75),k); detail*=1-k; } water=Math.min(water,sd); }
-    let h=h0+detail, deck=Math.max(h0,1.7);
-    if(rd<17 && h0>.4&&oceanMask<.3){ h=mix(h,deck,ss(16,4.5,rd)*ss(.4,1.4,h0)); }
+    let h=h0+detail, deck=Math.max(h0grade,1.7);
+    /* near roads, grade the terrain toward the deck: dry depressions fill in
+       (causeway) while actual water stays open for bridges at deck height */
+    if(rd<17 && h0>-.5&&oceanMask<.3){ h=mix(h,deck,ss(16,4.5,rd)*ss(-.5,.5,h0)); }
     if(!noPads&&oceanMask<.2){
       const st=settlement(Math.floor(x/CELL),Math.floor(z/CELL));
       if(st) for(const p of st.pads){ const d=Math.hypot(x-p.x,z-p.z); if(d<p.r+10) h=mix(h,p.y,ss(p.r+10,p.r,d)); }
