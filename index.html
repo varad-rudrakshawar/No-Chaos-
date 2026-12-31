@@ -514,7 +514,7 @@ function buildChunk(W,cx,cz,lod){
     if(dx>2.5||dz>2.5) validate('terrain_steep',false,{i,j,h,dx,dz});
   }
   const V=N+1, total=V*V+4*V;
-  const pos=new Float32Array(total*3), nor=new Float32Array(total*3), col=new Float32Array(total*3), road=new Float32Array(total*2), field=new Float32Array(total), ao=new Float32Array(total);
+  const pos=new Float32Array(total*3), nor=new Float32Array(total*3), col=new Float32Array(total*3), road=new Float32Array(total*2), field=new Float32Array(total), ao=new Float32Array(total), uv=new Float32Array(total*2);
   const lin=h=>[Math.pow((h>>16&255)/255,2.2),Math.pow((h>>8&255)/255,2.2),Math.pow((h&255)/255,2.2)];
   /* biome palette */
   const BC={
@@ -538,6 +538,7 @@ function buildChunk(W,cx,cz,lod){
   for(let j=0;j<V;j++) for(let i=0;i<V;i++){
     const v=j*V+i, k=(j+1)*M+i+1, h=H[k], c=C[k], x=x0+i*step, z=z0+j*step;
     pos[v*3]=i*step; pos[v*3+1]=h; pos[v*3+2]=j*step; minY=Math.min(minY,h);
+    uv[v*2]=(x0+i*step)*.25; uv[v*2+1]=(z0+j*step)*.25;
     let nx=H[k-1]-H[k+1], ny=2*step, nz=H[k-M]-H[k+M]; const l=Math.hypot(nx,ny,nz); nx/=l;ny/=l;nz/=l;
     nor[v*3]=nx;nor[v*3+1]=ny;nor[v*3+2]=nz;
     const sl=1-ny, nA=W.noise(x/47,z/47), nB=W.noise(x/230+9,z/230), fo=W.forest(x,z,c);
@@ -567,7 +568,7 @@ function buildChunk(W,cx,cz,lod){
   for(let e=0;e<4;e++) for(let i=0;i<V;i++){
     const src=e===0?i:e===1?N*V+i:e===2?i*V:i*V+N;
     for(let q=0;q<3;q++){pos[s*3+q]=pos[src*3+q];nor[s*3+q]=nor[src*3+q];col[s*3+q]=col[src*3+q];}
-    pos[s*3+1]-=step*1.6+1; road[s*2]=road[src*2];road[s*2+1]=road[src*2+1];field[s]=field[src];ao[s]=ao[src]; s++;
+    pos[s*3+1]-=step*1.6+1; road[s*2]=road[src*2];road[s*2+1]=road[src*2+1];field[s]=field[src];ao[s]=ao[src];uv[s*2]=uv[src*2];uv[s*2+1]=uv[src*2+1]; s++;
   }
 
   /* ---- vegetation: world-anchored jittered grids ---- */
@@ -679,7 +680,7 @@ function buildChunk(W,cx,cz,lod){
     bridgeCells.add(cellKey);
     bridges.push({x:c.px,z:c.pz,y:c.y,yaw,bed:c.bed});
   }
-  return {pos,nor,col,road,field,ao,veg:out,buildings,fences,bridges,issues};
+  return {pos,nor,col,road,field,ao,uv,veg:out,buildings,fences,bridges,issues};
 }
 
 function workerMain(){
@@ -688,7 +689,7 @@ function workerMain(){
     const m=e.data;
     if(seed!==m.seed){ seed=m.seed; W=createWorld(seed); }
     const d=buildChunk(W,m.cx,m.cz,m.lod);
-    const transfer=[d.pos,d.nor,d.col,d.road,d.field,d.ao,...Object.values(d.veg)].map(a=>a.buffer);
+    const transfer=[d.pos,d.nor,d.col,d.road,d.field,d.ao,d.uv,...Object.values(d.veg)].map(a=>a.buffer);
     self.postMessage({key:m.key,lod:m.lod,epoch:m.epoch,data:d},transfer);
   };
 }
@@ -4646,6 +4647,53 @@ function buildDetailSet(size){
   return t;
 }
 
+/* Procedural PBR texture sets: matched albedo / roughness / bump maps
+   generated on canvas with layered multi-octave noise. Applied to terrain,
+   structures, the RV and vegetation through their box-projected UVs. */
+let pbrSets=null, pbrSizeCached=0;
+function paintSet(size,seed,opt){
+  const nA=makeNoise2D(seed), nB=makeNoise2D(seed+77), nC=makeNoise2D(seed+191);
+  const mk=()=>{ const c=document.createElement('canvas'); c.width=c.height=size; return c; };
+  const cA=mk(), cR=mk(), cB=mk();
+  const gA=cA.getContext('2d'), gR=cR.getContext('2d'), gB=cB.getContext('2d');
+  const iA=gA.createImageData(size,size), iR=gR.createImageData(size,size), iB=gB.createImageData(size,size);
+  for(let y=0;y<size;y++) for(let x=0;x<size;x++){
+    const u=x/size*6, v=y/size*6, i=(y*size+x)*4;
+    const fine=fbm2(nA,u*4,v*4,3), mid=fbm2(nB,u,v,4), bump=fbm2(nC,u*2,v*2,4);
+    const grain=nA(x*.7,y*.7);
+    const shade=clamp(opt.tone*(.72+.5*mid+.22*(fine-.5)),0,1);
+    iA.data[i]=shade*255*opt.tint[0]; iA.data[i+1]=shade*255*opt.tint[1]; iA.data[i+2]=shade*255*opt.tint[2]; iA.data[i+3]=255;
+    const rough=clamp(opt.roughBase+opt.roughVar*(mid-.5)+.15*(grain-.5),0,1);
+    iR.data[i]=iR.data[i+1]=iR.data[i+2]=rough*255; iR.data[i+3]=255;
+    const h=clamp(bump*opt.bumpAmp+.5*(1-opt.bumpAmp),0,1);
+    iB.data[i]=iB.data[i+1]=iB.data[i+2]=h*255; iB.data[i+3]=255;
+  }
+  gA.putImageData(iA,0,0); gR.putImageData(iR,0,0); gB.putImageData(iB,0,0);
+  const mkTex=(c,srgb)=>{ const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping;
+    t.colorSpace=srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;
+    t.anisotropy=Math.min(GP().aniso,renderer.capabilities.getMaxAnisotropy()); return t; };
+  return {map:mkTex(cA,true),roughnessMap:mkTex(cR,false),bumpMap:mkTex(cB,false)};
+}
+function buildPBRTextures(){
+  const size=clamp(Math.round(GP().texSize*({low:.5,medium:1,high:2}[S.texture]||1)),64,256);
+  if(size===pbrSizeCached&&pbrSets) return;
+  if(pbrSets) for(const s of pbrSets) for(const k in s) s[k].dispose();
+  pbrSizeCached=size;
+  pbrSets=[
+    paintSet(size,1337,{tone:.92,tint:[1,1,1],roughBase:.82,roughVar:.3,bumpAmp:.5}),      /* ground */
+    paintSet(size,7331,{tone:.95,tint:[1,.98,.95],roughBase:.7,roughVar:.35,bumpAmp:.35}), /* structures & RV */
+    paintSet(size,4242,{tone:.97,tint:[.95,1,.9],roughBase:.88,roughVar:.2,bumpAmp:.25})   /* foliage */
+  ];
+  const [ground,solid,foliage]=pbrSets;
+  const assign=(m,set,bs)=>{ if(!m) return; const had=!!m.map;
+    m.map=set.map; m.roughnessMap=set.roughnessMap; m.bumpMap=set.bumpMap; m.bumpScale=bs;
+    if(!had) m.needsUpdate=true; };
+  assign(terrainMat,ground,.25);
+  assign(solidMat,solid,.15);
+  assign(rvPaintMat,solid,.08);
+  for(const k in VEG){ const m=VEG[k].mat; if(m&&m.userData.foliage) assign(m,foliage,.08); }
+}
+
 /* =====================================================================
    SECTION 4 — PROCEDURAL TEXTURES, MATERIALS, GEOMETRY LIBRARY
    ===================================================================== */
@@ -4667,6 +4715,7 @@ function applyTexture(){
   const size=clamp(Math.round(GP().texSize*({low:.5,medium:1,high:2}[S.texture]||1)),64,1024);
   if(size===detailSizeCached&&detailSet) return;
   buildDetailSet(size);
+  buildPBRTextures();
 }
 
 const terrainMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95,metalness:0,envMapIntensity:.25});
@@ -4713,6 +4762,7 @@ function foliageMaterial(sway,fadeFar){
       #endif`);
   };
   m.customProgramCacheKey=()=>'fol'+sway+'_'+fadeFar;
+  m.userData.foliage=true;
   return m;
 }
 const solidMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.82,metalness:.08,envMapIntensity:.35});
@@ -4729,6 +4779,7 @@ solidMat.onBeforeCompile=sh=>{
     .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor*=0.8+0.4*texture2D(uDetail,vW.xz*0.35+vW.y*0.21).g;');
 };
 const windowMat=new THREE.MeshStandardMaterial({color:0x26333d,emissive:0xffbd66,emissiveIntensity:0,roughness:.25,metalness:.1,envMapIntensity:.8});
+const rvPaintMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.42,metalness:.22,envMapIntensity:.9});
 
 /* geometry builder: merges many coloured primitives into one buffer */
 const PRIM={
@@ -4744,7 +4795,7 @@ const PRIM={
     const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(t,3)); g.computeVertexNormals(); return g; })()
 };
 class Builder{
-  constructor(){this.p=[];this.n=[];this.c=[];this.m=new THREE.Matrix4();this.q=new THREE.Quaternion();this.e=new THREE.Euler();this.nm=new THREE.Matrix3();this.v=new THREE.Vector3();this.col=new THREE.Color();this.base=null;}
+  constructor(){this.p=[];this.n=[];this.c=[];this.uv=[];this.m=new THREE.Matrix4();this.q=new THREE.Quaternion();this.e=new THREE.Euler();this.nm=new THREE.Matrix3();this.v=new THREE.Vector3();this.col=new THREE.Color();this.base=null;}
   add(type,x,y,z,sx,sy,sz,color,rx=0,ry=0,rz=0,jit=0){
     const g=PRIM[type], P=g.attributes.position, N=g.attributes.normal;
     this.m.compose(new THREE.Vector3(x,y,z),this.q.setFromEuler(this.e.set(rx,ry,rz)),new THREE.Vector3(sx,sy,sz));
@@ -4754,13 +4805,20 @@ class Builder{
       this.v.fromBufferAttribute(P,i);
       if(jit){ const h=Math.sin(this.v.x*91.7+this.v.y*47.3+this.v.z*63.1)*437.5; this.v.multiplyScalar(1+(h-Math.floor(h)-.5)*jit); }
       this.v.applyMatrix4(this.m); this.p.push(this.v.x,this.v.y,this.v.z);
+      const px=this.v.x,py=this.v.y,pz=this.v.z;
       this.v.fromBufferAttribute(N,i).applyMatrix3(this.nm).normalize(); this.n.push(this.v.x,this.v.y,this.v.z);
+      /* box-projected UVs: dominant normal axis picks the projection plane,
+         giving consistent world-scale texel density on all merged geometry */
+      const ax=Math.abs(this.v.x),ay=Math.abs(this.v.y),az=Math.abs(this.v.z);
+      if(ay>=ax&&ay>=az) this.uv.push(px*.5,pz*.5);
+      else if(ax>=az) this.uv.push(pz*.5,py*.5);
+      else this.uv.push(px*.5,py*.5);
       this.c.push(this.col.r,this.col.g,this.col.b);
     }
     return this;
   }
-  tri(a,b,c,color){ this.col.set(color); for(const v of [a,b,c,a,c,b]){ this.p.push(...v); this.n.push(0,1,0); this.c.push(this.col.r,this.col.g,this.col.b); } return this; }
-  build(){ const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(this.p,3)); g.setAttribute('normal',new THREE.Float32BufferAttribute(this.n,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(this.c,3)); g.computeBoundingSphere(); return g; }
+  tri(a,b,c,color){ this.col.set(color); for(const v of [a,b,c,a,c,b]){ this.p.push(...v); this.n.push(0,1,0); this.uv.push(v[0]*.5,v[2]*.5); this.c.push(this.col.r,this.col.g,this.col.b); } return this; }
+  build(){ const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(this.p,3)); g.setAttribute('normal',new THREE.Float32BufferAttribute(this.n,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(this.c,3)); g.setAttribute('uv',new THREE.Float32BufferAttribute(this.uv,2)); g.computeBoundingSphere(); return g; }
   get empty(){return !this.p.length;}
 }
 
@@ -4952,6 +5010,7 @@ class Streamer{
     geo.setAttribute('position',new THREE.BufferAttribute(d.pos,3)); geo.setAttribute('normal',new THREE.BufferAttribute(d.nor,3));
     geo.setAttribute('color',new THREE.BufferAttribute(d.col,3)); geo.setAttribute('aRoad',new THREE.BufferAttribute(d.road,2));
     geo.setAttribute('aField',new THREE.BufferAttribute(d.field,1)); geo.setAttribute('aAO',new THREE.BufferAttribute(d.ao,1));
+    geo.setAttribute('uv',new THREE.BufferAttribute(d.uv,2));
     geo.setIndex(INDEX[lod]); geo.computeBoundingSphere();
     const ground=new THREE.Mesh(geo,terrainMat); ground.receiveShadow=true; group.add(ground);
     const chunk={cx,cz,lod,group,geo,own:[],veg:[],grid:new Map()};
@@ -5356,8 +5415,7 @@ function makeRV(){
   box(-.9,1.12,.82,.5,.72,.7,WOOD); box(-.9,1.5,.82,.54,.05,.76,0xd9d4c6); b.add('cyl',-.9,1.6,.7,.14,.14,.14,ACC2);
   box(0,.775,-.5,.62,.012,1.7,0x8c4a3a); box(0,.783,-.5,.46,.008,1.54,0xc8a46e);
   for(const z of [-1.2,.6]) box(0,2.84,z,.34,.02,.34,0xfff6d8);
-  const rvPaint=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.42,metalness:.22,envMapIntensity:.9});
-  const shell=new THREE.Mesh(b.build(),rvPaint); shell.castShadow=true; shell.receiveShadow=true; g.add(shell);
+  const shell=new THREE.Mesh(b.build(),rvPaintMat); shell.castShadow=true; shell.receiveShadow=true; g.add(shell);
   const glassMat=new THREE.MeshStandardMaterial({color:0x6f8f9d,transparent:true,opacity:.38,depthWrite:false,side:THREE.DoubleSide,roughness:.05,metalness:0,envMapIntensity:1.5});
   g.add(new THREE.Mesh(glass.build(),glassMat));
   /* door */
