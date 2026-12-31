@@ -1039,7 +1039,10 @@ class Streamer{
       for(const sx of [-3.35,3.35]){ solid.add('box',sx,.55,0,.2,1.15,.2,0x5d4633).add('box',sx,1,0,.14,.14,3.5,0x8d7052).add('box',sx,.55,0,.1,.1,3.5,0x8d7052);
         if(b.bed<b.y-.8) solid.add('box',sx*.85,(b.bed-b.y)/2-.4,0,.45,b.y-b.bed,.45,0x77736a); }
       solid.base=null;
-      if(lod===0) for(const sx of [-3.35,3.35]){ const c=Math.cos(b.yaw),s=Math.sin(b.yaw), px=b.x+sx*c, pz=b.z-sx*s; this.addCollider(chunk,{t:2,x1:px-s*1.6,z1:pz-c*1.6,x2:px+s*1.6,z2:pz+c*1.6,r:.12}); }
+      /* collision on every bridge at every LOD: side railings plus support pillars */
+      for(const sx of [-3.35,3.35]){ const c=Math.cos(b.yaw),s=Math.sin(b.yaw), px=b.x+sx*c, pz=b.z-sx*s;
+        this.addCollider(chunk,{t:2,x1:px-s*1.6,z1:pz-c*1.6,x2:px+s*1.6,z2:pz+c*1.6,r:.12});
+        if(b.bed<b.y-.8){ const qx=b.x+sx*.85*c, qz=b.z-sx*.85*s; this.addCollider(chunk,{t:0,x:qx,z:qz,r:.35}); } }
     }
     /* structures are authored in world space; counter the chunk offset */
     for(const [bld,mat] of [[solid,solidMat],[glass,windowMat]]){ if(bld.empty) continue;
